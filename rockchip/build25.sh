@@ -107,11 +107,53 @@ else
 fi
 
 
+if [ "$PROFILE" = "friendlyarm_nanopi-r3s" ] && [ "${USE_R3S_OFFICIAL_RKBIN:-false}" = "true" ]; then
+    CUSTOM_UBOOT="/home/build/immortalwrt/custom-uboot/nanopi-r3s-rk3566-u-boot-rockchip.bin"
+    if [ ! -f "$CUSTOM_UBOOT" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: Custom U-Boot not found at $CUSTOM_UBOOT"
+        exit 1
+    fi
+    mapfile -t TARGET_UBOOTS < <(find /home/build/immortalwrt/staging_dir -maxdepth 4 -type f -name 'nanopi-r3s-rk3566-u-boot-rockchip.bin')
+    if [ "${#TARGET_UBOOTS[@]}" -ne 1 ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: Expected exactly 1 nanopi-r3s-rk3566-u-boot-rockchip.bin in staging_dir, found ${#TARGET_UBOOTS[@]}"
+        printf '  %s\n' "${TARGET_UBOOTS[@]}"
+        exit 1
+    fi
+    TARGET_UBOOT="${TARGET_UBOOTS[0]}"
+    echo "🔧 发现目标 U-Boot: $TARGET_UBOOT"
+    echo "   原 SHA256: $(sha256sum "$TARGET_UBOOT" | awk '{print $1}')"
+    cp -f "$CUSTOM_UBOOT" "$TARGET_UBOOT"
+    echo "   新 SHA256: $(sha256sum "$TARGET_UBOOT" | awk '{print $1}')"
+    echo "✅ 已注入友善官方 rkbin 重编的 NanoPi R3S U-Boot"
+fi
+
 make image PROFILE=$PROFILE PACKAGES="$PACKAGES" FILES="/home/build/immortalwrt/files" ROOTFS_PARTSIZE=$ROOTFS_PARTSIZE
 
 if [ $? -ne 0 ]; then
     echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: Build failed!"
     exit 1
+fi
+
+if [ "$PROFILE" = "friendlyarm_nanopi-r3s" ] && [ "${USE_R3S_OFFICIAL_RKBIN:-false}" = "true" ]; then
+    UBOOT_BYTES=$(stat -c%s "$CUSTOM_UBOOT")
+    EXPECTED_SHA=$(sha256sum "$CUSTOM_UBOOT" | awk '{print $1}')
+    shopt -s nullglob
+    R3S_IMAGES=(/home/build/immortalwrt/bin/targets/rockchip/armv8/*friendlyarm_nanopi-r3s*sysupgrade.img.gz)
+    shopt -u nullglob
+    if [ "${#R3S_IMAGES[@]}" -eq 0 ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: No NanoPi R3S sysupgrade.img.gz image found for U-Boot verification!"
+        exit 1
+    fi
+    for img in "${R3S_IMAGES[@]}"; do
+        ACTUAL_SHA=$((gzip -dc "$img" || true) | tail -c +32769 | head -c "$UBOOT_BYTES" | sha256sum | awk '{print $1}')
+        if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: U-Boot verification failed for $img"
+            echo "   Expected: $EXPECTED_SHA"
+            echo "   Actual  : $ACTUAL_SHA"
+            exit 1
+        fi
+        echo "✅ 已校验镜像引导区 U-Boot SHA256 匹配: $(basename "$img") ($ACTUAL_SHA)"
+    done
 fi
 
 echo "$(date '+%Y-%m-%d %H:%M:%S') - Build completed successfully."
