@@ -105,6 +105,22 @@ on:
         required: false
         type: boolean
         default: true
+      r3s_ddr_freq:
+        description: "NanoPi R3S LPDDR4X 频率 (MHz，启用官方 rkbin 重编 U-Boot 时生效)"
+        required: false
+        type: choice
+        default: '780'
+        options:
+          - '780'
+          - '1056'
+          - '920'
+          - '630'
+          - '528'
+      patch_r3s_opp_dtb:
+        description: "NanoPi R3S 设备树删 1992MHz 并将 1800MHz 电压提至 1150mV"
+        required: false
+        type: boolean
+        default: false
       include_docker:
         description: |
           是否编译 Docker 插件
@@ -188,7 +204,8 @@ jobs:
             swig python3-dev python3-setuptools python3-pyelftools python3-pkg-resources python3-yaml \
             device-tree-compiler
           "${{ github.workspace }}/rockchip/build-r3s-official-uboot.sh" \
-            "${{ github.workspace }}/custom-uboot/nanopi-r3s-rk3566-u-boot-rockchip.bin"
+            "${{ github.workspace }}/custom-uboot/nanopi-r3s-rk3566-u-boot-rockchip.bin" \
+            "${{ inputs.r3s_ddr_freq }}"
 
       - name: Building Rockchip ImmortalWrt 25.12.x
         run: |
@@ -223,10 +240,12 @@ jobs:
               -v "${{ github.workspace }}/rockchip/imm25.config:/home/build/immortalwrt/.config" \
               -v "${{ github.workspace }}/shell:/home/build/immortalwrt/shell" \
               -v "${{ github.workspace }}/rockchip/build25.sh:/home/build/immortalwrt/build.sh" \
+              -v "${{ github.workspace }}/rockchip/patch-r3s-opp-dtb.py:/home/build/immortalwrt/rockchip/patch-r3s-opp-dtb.py:ro" \
               -e PROFILE=$profile \
               -e INCLUDE_DOCKER=$include_docker \
               -e ROOTFS_PARTSIZE=$ROOTFS_SIZE \
               -e USE_R3S_OFFICIAL_RKBIN="${{ inputs.use_r3s_official_rkbin }}" \
+              -e PATCH_R3S_OPP_DTB="${{ inputs.patch_r3s_opp_dtb }}" \
               -e ENABLE_PPPOE=${{ inputs.enable_pppoe }} \
               -e PPPOE_ACCOUNT=${{ inputs.pppoe_account }} \
               -e PPPOE_PASSWORD=${{ inputs.pppoe_password }} \
@@ -256,8 +275,15 @@ jobs:
             UBOOT_SHA=$(awk '{print $1}' "$SHA_FILE")
             cat >> ${{ github.workspace }}/router-info.md <<EOF
 
-          - 🧩 **U-Boot / rkbin**: U-Boot \`2025.10\` + FriendlyElec NanoPi R3S 官方 \`rkbin\` (\`nanopi_r3\` 分支: \`rk3566_ddr_1056MHz_v1.21.bin\` + \`rk3568_bl31_v1.44.elf\`)
+          - 🧩 **U-Boot / rkbin**: U-Boot \`2025.10\` + FriendlyElec NanoPi R3S 官方 \`rkbin\` (\`nanopi_r3\` 分支: \`rk3566_ddr_1056MHz_v1.21.bin\` + \`rk3568_bl31_v1.44.elf\`)，DDR 频率: \`${{ inputs.r3s_ddr_freq }} MHz\`
           - 🔒 **u-boot-rockchip.bin SHA256**: \`${UBOOT_SHA}\`
+          EOF
+          fi
+
+          if [ "${{ github.event.inputs.profile }}" == "friendlyarm_nanopi-r3s" ] && [ "${{ inputs.patch_r3s_opp_dtb }}" == "true" ]; then
+            cat >> ${{ github.workspace }}/router-info.md <<EOF
+
+          - ⚡ **DTB OPP 修补**: 已移除 \`opp-1992000000\`，并将 \`opp-1800000000\` \`opp-microvolt\` 提升至 \`1150 mV\` (\`1150000\`)
           EOF
           fi
 
@@ -269,6 +295,8 @@ jobs:
           body_path: ${{ github.workspace }}/router-info.md
           files: |
             ${{ github.workspace }}/bin/targets/rockchip/armv8/*.img.gz
+            ${{ github.workspace }}/custom-uboot/*.bin
+            ${{ github.workspace }}/custom-uboot/*.sha256
           token: ${{ secrets.GITHUB_TOKEN }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

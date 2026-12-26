@@ -127,6 +127,33 @@ if [ "$PROFILE" = "friendlyarm_nanopi-r3s" ] && [ "${USE_R3S_OFFICIAL_RKBIN:-fal
     echo "✅ 已注入友善官方 rkbin 重编的 NanoPi R3S U-Boot"
 fi
 
+if [ "$PROFILE" = "friendlyarm_nanopi-r3s" ] && [ "${PATCH_R3S_OPP_DTB:-false}" = "true" ]; then
+    OPP_PATCHER="/home/build/immortalwrt/rockchip/patch-r3s-opp-dtb.py"
+    if [ ! -f "$OPP_PATCHER" ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: OPP patcher not found at $OPP_PATCHER"
+        exit 1
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: python3 is required for PATCH_R3S_OPP_DTB"
+        exit 1
+    fi
+    mapfile -t TARGET_DTBS < <(find /home/build/immortalwrt/build_dir /home/build/immortalwrt/staging_dir -type f -name '*rk3566-nanopi-r3s*.dtb' 2>/dev/null)
+    mapfile -t TARGET_KFIT < <(find /home/build/immortalwrt/build_dir /home/build/immortalwrt/staging_dir -type f -name '*friendlyarm_nanopi-r3s*kernel.bin' 2>/dev/null)
+    if [ "${#TARGET_DTBS[@]}" -eq 0 ] && [ "${#TARGET_KFIT[@]}" -eq 0 ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: No NanoPi R3S DTB or kernel FIT image found to patch"
+        exit 1
+    fi
+    for dtb_file in "${TARGET_DTBS[@]}"; do
+        echo "🔧 修补 DTB OPP 表: $dtb_file"
+        python3 "$OPP_PATCHER" patch-dtb "$dtb_file" || exit 1
+    done
+    for kfit_file in "${TARGET_KFIT[@]}"; do
+        echo "🔧 修补预编译 FIT 内核镜像 DTB: $kfit_file"
+        python3 "$OPP_PATCHER" patch-fit "$kfit_file" || exit 1
+    done
+    echo "✅ 已完成 NanoPi R3S 设备树 OPP 修补（删除 1992MHz，1800MHz 提压至 1150mV）"
+fi
+
 make image PROFILE=$PROFILE PACKAGES="$PACKAGES" FILES="/home/build/immortalwrt/files" ROOTFS_PARTSIZE=$ROOTFS_PARTSIZE
 
 if [ $? -ne 0 ]; then
@@ -153,6 +180,20 @@ if [ "$PROFILE" = "friendlyarm_nanopi-r3s" ] && [ "${USE_R3S_OFFICIAL_RKBIN:-fal
             exit 1
         fi
         echo "✅ 已校验镜像引导区 U-Boot SHA256 匹配: $(basename "$img") ($ACTUAL_SHA)"
+    done
+fi
+
+if [ "$PROFILE" = "friendlyarm_nanopi-r3s" ] && [ "${PATCH_R3S_OPP_DTB:-false}" = "true" ]; then
+    shopt -s nullglob
+    R3S_OPP_IMAGES=(/home/build/immortalwrt/bin/targets/rockchip/armv8/*friendlyarm_nanopi-r3s*sysupgrade.img.gz)
+    shopt -u nullglob
+    if [ "${#R3S_OPP_IMAGES[@]}" -eq 0 ]; then
+        echo "$(date '+%Y-%m-%d %H:%M:%S') - Error: No NanoPi R3S sysupgrade.img.gz image found for DTB OPP verification!"
+        exit 1
+    fi
+    for img in "${R3S_OPP_IMAGES[@]}"; do
+        python3 /home/build/immortalwrt/rockchip/patch-r3s-opp-dtb.py verify "$img" || exit 1
+        echo "✅ 已校验镜像 FIT/DTB OPP 修补生效: $(basename "$img")"
     done
 fi
 

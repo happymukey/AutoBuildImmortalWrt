@@ -5,6 +5,16 @@ set -euo pipefail
 # using FriendlyElec's official rkbin DDR TPL & BL31 blobs (branch: nanopi_r3).
 
 OUT_FILE="${1:-./custom-uboot/nanopi-r3s-rk3566-u-boot-rockchip.bin}"
+DDR_FREQ="${2:-${R3S_DDR_FREQ:-1056}}"
+
+case "${DDR_FREQ}" in
+  1056|920|780|630|528)
+    ;;
+  *)
+    echo "ERROR: Unsupported R3S_DDR_FREQ='${DDR_FREQ}'. Allowed: 1056, 920, 780, 630, 528." >&2
+    exit 1
+    ;;
+esac
 
 OUT_DIR="$(dirname "$OUT_FILE")"
 mkdir -p "$OUT_DIR"
@@ -31,6 +41,9 @@ TPL_SHA256="8c9bf50c0d9220fecd13de06e0b69119c4e10efff83b061e3f09995995ffc8b6"
 
 BL31_NAME="rk3568_bl31_v1.44.elf"
 BL31_SHA256="65110f822fdbdd0163ce2dabc60591e7a8a0ffbc9471780e29eef0062f9ed7b6"
+
+DDRBIN_TOOL_URL="https://raw.githubusercontent.com/friendlyarm/rkbin/${RKBIN_COMMIT}/tools/ddrbin_tool"
+DDRBIN_TOOL_SHA256="e5eb9c104aeacc7a586976b40a6edb5cb884976a9cbe21392629a40b0d05eef7"
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -66,6 +79,60 @@ echo "==> Verifying SHA-256 for rkbin blobs..."
 echo "${TPL_SHA256}  ${TPL_FILE}" | sha256sum -c -
 echo "${BL31_SHA256}  ${BL31_FILE}" | sha256sum -c -
 
+if [ "${DDR_FREQ}" != "1056" ]; then
+  DDRBIN_TOOL="${WORK_DIR}/ddrbin_tool"
+  echo "==> Downloading ddrbin_tool from friendlyarm/rkbin (${RKBIN_COMMIT:0:12})..."
+  curl -fsSL --retry 3 --retry-delay 2 -o "${DDRBIN_TOOL}" "${DDRBIN_TOOL_URL}"
+  echo "${DDRBIN_TOOL_SHA256}  ${DDRBIN_TOOL}" | sha256sum -c -
+  chmod +x "${DDRBIN_TOOL}"
+
+  echo "==> Original TPL DDR parameters:"
+  "${DDRBIN_TOOL}" rk3566 -g "${WORK_DIR}/orig_param.txt" "${TPL_FILE}"
+  grep -E '^(lp4x_freq|lp4_freq|lp4x_f[1-3]_freq_mhz|lp4_f[1-3]_freq_mhz)=' "${WORK_DIR}/orig_param.txt" || true
+
+  case "${DDR_FREQ}" in
+    920)
+      F1=""; F2=""; F3=""
+      ;;
+    780)
+      F1="324"; F2="528"; F3="630"
+      ;;
+    630)
+      F1="324"; F2="396"; F3="528"
+      ;;
+    528)
+      F1="324"; F2="396"; F3="396"
+      ;;
+  esac
+
+  {
+    echo "start tag=0x12345678"
+    echo "lp4x_freq=${DDR_FREQ}"
+    echo "lp4_freq=${DDR_FREQ}"
+    if [ -n "${F1}" ]; then
+      echo "lp4x_f1_freq_mhz=${F1}"
+      echo "lp4x_f2_freq_mhz=${F2}"
+      echo "lp4x_f3_freq_mhz=${F3}"
+      echo "lp4_f1_freq_mhz=${F1}"
+      echo "lp4_f2_freq_mhz=${F2}"
+      echo "lp4_f3_freq_mhz=${F3}"
+    fi
+    echo "end"
+  } > "${WORK_DIR}/ddrbin_param.txt"
+
+  echo "==> Applying LPDDR4/4X frequency ${DDR_FREQ} MHz to ${TPL_NAME}..."
+  "${DDRBIN_TOOL}" rk3566 "${WORK_DIR}/ddrbin_param.txt" "${TPL_FILE}"
+
+  echo "==> Verifying modified TPL DDR parameters:"
+  "${DDRBIN_TOOL}" rk3566 -g "${WORK_DIR}/new_param.txt" "${TPL_FILE}"
+  grep -E '^(lp4x_freq|lp4_freq|lp4x_f[1-3]_freq_mhz|lp4_f[1-3]_freq_mhz)=' "${WORK_DIR}/new_param.txt" || true
+  if ! grep -q "^lp4x_freq=${DDR_FREQ}$" "${WORK_DIR}/new_param.txt" || ! grep -q "^lp4_freq=${DDR_FREQ}$" "${WORK_DIR}/new_param.txt"; then
+    echo "ERROR: ddrbin_tool verification failed — expected lp4x_freq=${DDR_FREQ} and lp4_freq=${DDR_FREQ}" >&2
+    exit 1
+  fi
+fi
+TPL_EFF_SHA256="$(sha256sum "${TPL_FILE}" | awk '{print $1}')"
+
 echo "==> Extracting ${UBOOT_TARBALL}..."
 tar -xjf "${TARBALL_PATH}" -C "${WORK_DIR}"
 
@@ -96,7 +163,7 @@ make -C "${UBOOT_SRC}" -j"$(nproc)" \
   HOSTCFLAGS="-std=gnu11" \
   BL31="${BL31_FILE}" \
   ROCKCHIP_TPL="${TPL_FILE}" \
-  LOCALVERSION="-ImmortalWrt-R3S-Official-DDR"
+  LOCALVERSION="-ImmortalWrt-R3S-DDR${DDR_FREQ}"
 
 UBOOT_BIN="${UBOOT_SRC}/u-boot-rockchip.bin"
 
@@ -134,7 +201,9 @@ echo "============================================================"
 echo "Successfully built NanoPi R3S U-Boot with FriendlyElec rkbin"
 echo "  U-Boot : ${UBOOT_VERSION}"
 echo "  rkbin  : friendlyarm/rkbin@nanopi_r3 (${RKBIN_COMMIT:0:12})"
-echo "  TPL    : ${TPL_NAME} (sha256: ${TPL_SHA256})"
+echo "  TPL    : ${TPL_NAME} (orig sha256: ${TPL_SHA256})"
+echo "  TPL Eff: ${TPL_EFF_SHA256}"
+echo "  DDR Frq: ${DDR_FREQ} MHz"
 echo "  BL31   : ${BL31_NAME} (sha256: ${BL31_SHA256})"
 echo "  Output : ${OUT_FILE}"
 echo "  Size   : ${BIN_SIZE} bytes"
