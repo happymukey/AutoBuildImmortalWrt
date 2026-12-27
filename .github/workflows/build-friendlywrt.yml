@@ -52,7 +52,7 @@ on:
         type: boolean
         default: true
       enable_extra_apps:
-        description: "集成常用工具（rclone/WireGuard/OpenVPN/ttyd/filemanager/argon-config 等，不含 Passwall）"
+        description: "集成常用工具（rclone/WireGuard/OpenVPN/ttyd 等，不含 Passwall）"
         required: false
         type: boolean
         default: true
