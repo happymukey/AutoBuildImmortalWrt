@@ -216,4 +216,10 @@ else
     echo "未检测到 Docker，跳过防火墙配置。"
 fi
 
+# NanoPi R3S friendly branch: enforce zero cpufreq tools and enable read-only official hw alignment
+if [ "$board_name" = "friendlyarm,nanopi-r3s" ]; then
+    rm -f /etc/rc.d/S*cpufreq /etc/init.d/cpufreq /etc/config/cpufreq 2>/dev/null || true
+    [ -x /etc/init.d/r3s-official-hw ] && /etc/init.d/r3s-official-hw enable 2>/dev/null || true
+fi
+
 exit 0

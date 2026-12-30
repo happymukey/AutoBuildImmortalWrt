@@ -1,0 +1,42 @@
+#!/bin/sh /etc/rc.common
+# NanoPi R3S official hardware policy alignment (read-only frequencies; NO cpufreq overclock/clamp).
+# Kernel DTB OPP table (official L0 + vdd_logic=950mV, 1992MHz removed) is the sole source of truth.
+
+START=10
+
+start() {
+	local board_name avail_gov gov_path freq_path log_file d rname ruv
+	board_name="$(cat /tmp/sysinfo/board_name 2>/dev/null || true)"
+	[ "$board_name" = "friendlyarm,nanopi-r3s" ] || return 0
+
+	gov_path="/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"
+	avail_gov="/sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors"
+	freq_path="/sys/devices/system/cpu/cpufreq/policy0/scaling_available_frequencies"
+	log_file="/tmp/r3s-official-hw.log"
+
+	# Match FriendlyElec nanopi6_linux_defconfig default governor (conservative) if supported by kernel.
+	# Never write scaling_min_freq or scaling_max_freq.
+	if [ -r "$avail_gov" ] && [ -w "$gov_path" ]; then
+		if tr ' ' '\n' < "$avail_gov" | grep -qx 'conservative'; then
+			echo conservative > "$gov_path" 2>/dev/null || true
+		fi
+	fi
+
+	{
+		echo "=== NanoPi R3S Official Hardware Status ($(date '+%Y-%m-%d %H:%M:%S')) ==="
+		echo "board: $board_name"
+		echo "kernel: $(uname -r)"
+		echo "governor: $(cat "$gov_path" 2>/dev/null || echo unavailable)"
+		echo "available_governors: $(cat "$avail_gov" 2>/dev/null || echo unavailable)"
+		echo "available_frequencies: $(cat "$freq_path" 2>/dev/null || echo unavailable)"
+		echo "scaling_max_freq: $(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || echo unavailable)"
+		for d in /sys/class/regulator/regulator.*; do
+			[ -r "$d/name" ] || continue
+			rname="$(cat "$d/name" 2>/dev/null || true)"
+			if [ "$rname" = "vdd_logic" ] || [ "$rname" = "vdd_cpu" ]; then
+				ruv="$(cat "$d/microvolts" 2>/dev/null || echo unavailable)"
+				echo "regulator_${rname}_uv: $ruv"
+			fi
+		done
+	} > "$log_file"
+}
