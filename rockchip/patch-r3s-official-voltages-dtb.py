@@ -294,7 +294,7 @@ def patch_dtb_bytes(dtb: bytes) -> tuple[bytes, dict]:
             raise ValueError(f"Refusing to remove {OPP_1992_PATH}: has phandle")
         if any(p.startswith(OPP_1992_PATH + "/") for p in nodes):
             raise ValueError(f"Refusing to remove {OPP_1992_PATH}: has child nodes")
-        unexpected = set(opp1992.keys()) - {"opp-hz", "opp-microvolt"}
+        unexpected = set(opp1992.keys()) - {"opp-hz", "opp-microvolt", "clock-latency-ns"}
         if unexpected:
             raise ValueError(f"Refusing to remove {OPP_1992_PATH}: unexpected props {sorted(unexpected)}")
         hz_prop = opp1992.get("opp-hz")
